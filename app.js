@@ -295,7 +295,8 @@ async function showCapture(id) {
       ${showsBusiness(list) ? `<label class="consent biz"><input type="checkbox" id="fBiz"><span class="box"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="ctext">${esc(businessFor(list))}</span></label>
       <div class="reveal" id="bizReveal"><div><div class="field"><input id="fCompany" name="gx-company" placeholder=" " autocapitalize="words" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" tabindex="-1"><label for="fCompany">Company or organisation (optional)</label></div></div></div>` : ''}
       <label class="consent"><input type="checkbox" id="fConsent"><span class="box"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="ctext">${esc(consentFor(list))}</span></label>
-      <button class="submit" type="submit"><span>Sign me up</span>${ICON.arrow}</button>
+      <p class="consent-err" id="consentErr">Please tick the box above to join the mailing list</p>
+      <button class="submit locked" type="submit"><span>Sign me up</span>${ICON.arrow}</button>
       <p class="privacy-note">Your details are stored securely and only used as described above.</p>
     </form>
     <div class="success" id="success" aria-hidden="true">
@@ -309,6 +310,14 @@ async function showCapture(id) {
 
   const form = $('#capForm');
   const f = { first: $('#fFirst'), last: $('#fLast'), email: $('#fEmail'), consent: $('#fConsent'), biz: $('#fBiz'), company: $('#fCompany') };
+  // Sign-up needs explicit consent (GDPR): the button stays dimmed until the box is ticked
+  const consentBox = f.consent.closest('.consent');
+  const submitBtn = $('.submit', form);
+  const syncConsent = () => {
+    submitBtn.classList.toggle('locked', !f.consent.checked);
+    if (f.consent.checked) consentBox.classList.remove('invalid');
+  };
+  f.consent.addEventListener('change', syncConsent);
   if (f.biz) f.biz.addEventListener('change', () => {
     $('#bizReveal').classList.toggle('open', f.biz.checked);
     f.company.tabIndex = f.biz.checked ? 0 : -1;
@@ -355,6 +364,7 @@ async function showCapture(id) {
     f.email.closest('.field').classList.remove('valid');
     suggestEl.hidden = true;
     if (f.biz) { $('#bizReveal').classList.remove('open'); f.company.tabIndex = -1; }
+    syncConsent();
     if (focus) f.first.focus();
   };
 
@@ -387,9 +397,11 @@ async function showCapture(id) {
     if (!first) { setErr(f.first, 'Please add your first name'); bad = bad || f.first; }
     if (!last) { setErr(f.last, 'Please add your surname'); bad = bad || f.last; }
     if (!EMAIL_RE.test(email)) { setErr(f.email, email ? "That email address doesn't look right" : 'Please add your email address'); bad = bad || f.email; }
+    consentBox.classList.toggle('invalid', !f.consent.checked);
+    if (!f.consent.checked && !bad) bad = f.consent;
     if (bad) {
       form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake');
-      bad.focus();
+      if (bad === f.consent) consentBox.scrollIntoView({ behavior: 'smooth', block: 'center' }); else bad.focus();
       if (navigator.vibrate) navigator.vibrate(60);
       return;
     }
