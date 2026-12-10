@@ -695,23 +695,28 @@ async function purgeDeleted() {
   if (ids.length) await DB.delMany('contacts', ids);
 }
 
+// Match list names the way the script names sheet tabs (Sheets bans [ ] * ? / \ : in tab names)
+const tabName = (n) => String(n || '').replace(/[\[\]*?\/\\:]/g, ' ').trim().slice(0, 90).replace(/\s+/g, ' ').toLowerCase();
+const PULL_VERSION = 2; // bump to make every device re-read the whole sheet once
+
 // Download sign-ups taken on other devices
 async function pullContacts(s) {
   let res;
+  const since = s.pullVersion === PULL_VERSION ? s.pullSince || 0 : 0;
   try {
-    res = await post(s.syncUrl, { action: 'pull', key: s.syncKey || '', since: s.pullSince || 0 });
+    res = await post(s.syncUrl, { action: 'pull', key: s.syncKey || '', since });
   } catch (e) {
     throw e.message === 'Unknown request' ? new Error(OUTDATED) : e;
   }
   const [lists, all] = await Promise.all([liveLists(), DB.all('contacts')]);
   const have = new Set(all.map((c) => c.id));
   const ids = new Set(lists.map((l) => l.id));
-  const byName = Object.fromEntries(lists.map((l) => [l.name.trim().toLowerCase(), l.id]));
+  const byName = Object.fromEntries(lists.map((l) => [tabName(l.name), l.id]));
   const now = Date.now();
   const add = [];
   (res.contacts || []).forEach((r) => {
     if (!r.id || have.has(r.id)) return;
-    const listId = ids.has(r.listId) ? r.listId : byName[String(r.list || '').trim().toLowerCase()];
+    const listId = ids.has(r.listId) ? r.listId : byName[tabName(r.list)];
     if (!listId) return;
     have.add(r.id);
     add.push({
@@ -722,7 +727,7 @@ async function pullContacts(s) {
     });
   });
   if (add.length) await DB.putMany('contacts', add);
-  Settings.set({ pullSince: res.now });
+  Settings.set({ pullSince: res.now, pullVersion: PULL_VERSION });
   return add.length;
 }
 
