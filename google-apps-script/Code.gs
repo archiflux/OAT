@@ -15,11 +15,11 @@
  */
 const SYNC_KEY = ''; // e.g. 'my-secret-key'. Leave blank to accept any request.
 
-const VERSION = 2;
+const VERSION = 3;
 const LIST_SHEET = '_OAT lists';
 const CHUNK = 45000; // Sheets allows 50,000 characters per cell, so logos are split across cells
 
-const HEADERS = ['ID', 'First name', 'Surname', 'Email', 'Agreed to mailing list', 'Business interest', 'Company', 'Consent wording', 'Captured at', 'Device', 'Synced at'];
+const HEADERS = ['ID', 'First name', 'Surname', 'Email', 'Agreed to mailing list', 'Business interest', 'Company', 'Consent wording', 'Captured at', 'Device', 'Synced at', 'List ID'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -29,6 +29,7 @@ function doPost(e) {
     if (SYNC_KEY && data.key !== SYNC_KEY) return json({ ok: false, error: 'Sync key does not match' });
     if (data.action === 'ping') return json({ ok: true, message: 'Connected', version: VERSION });
     if (data.action === 'lists') return syncLists(data);
+    if (data.action === 'pull') return pull(data);
     if (data.action !== 'add' || !Array.isArray(data.contacts)) return json({ ok: false, error: 'Unknown request' });
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -44,7 +45,7 @@ function doPost(e) {
       const rows = byList[name]
         .filter(function (c) { return !existing.has(c.id); })
         .map(function (c) {
-          return [c.id, safe(c.first), safe(c.last), safe(c.email), c.consent, c.business || 'No', safe(c.company || ''), safe(c.consentText), new Date(c.capturedAt), safe(c.device || ''), now];
+          return [c.id, safe(c.first), safe(c.last), safe(c.email), c.consent, c.business || 'No', safe(c.company || ''), safe(c.consentText), new Date(c.capturedAt), safe(c.device || ''), now, c.listId || ''];
         });
       if (rows.length) sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, HEADERS.length).setValues(rows);
       added += rows.length;
@@ -103,6 +104,34 @@ function syncLists(data) {
   return json({ ok: true, now: now, lists: out });
 }
 
+// Return every sign-up written to the sheet since the device last asked
+function pull(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const since = Number(data.since || 0);
+  const now = Date.now();
+  const out = [];
+  ss.getSheets().forEach(function (sheet) {
+    const name = sheet.getName();
+    const last = sheet.getLastRow();
+    if (name === LIST_SHEET || last < 2) return;
+    const head = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    if (head[0] !== 'ID' || head.indexOf('Email') < 0) return;
+    const col = function (h) { return head.indexOf(h); };
+    const get = function (r, h) { return col(h) < 0 ? '' : r[col(h)]; };
+    const time = function (v) { return v instanceof Date ? v.getTime() : new Date(v).getTime(); };
+    sheet.getRange(2, 1, last - 1, head.length).getValues().forEach(function (r) {
+      if (!r[0] || !(time(get(r, 'Synced at')) >= since)) return;
+      out.push({
+        id: r[0], listId: get(r, 'List ID'), list: name,
+        first: get(r, 'First name'), last: get(r, 'Surname'), email: get(r, 'Email'),
+        consent: get(r, 'Agreed to mailing list'), business: get(r, 'Business interest') || 'No', company: get(r, 'Company'),
+        consentText: get(r, 'Consent wording'), capturedAt: time(get(r, 'Captured at')), device: get(r, 'Device'),
+      });
+    });
+  });
+  return json({ ok: true, now: now, contacts: out });
+}
+
 function doGet() {
   return json({ ok: true, message: 'OAT sync endpoint is running' });
 }
@@ -116,10 +145,16 @@ function getSheet(ss, listName) {
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, HEADERS.length).setFontWeight('bold');
     sheet.hideColumns(1);
+    sheet.hideColumns(HEADERS.length);
   } else if (sheet.getRange(1, 6).getValue() !== 'Business interest') {
     // Tab made by an older version of this script: add the business columns
     sheet.insertColumnsAfter(5, 2);
     sheet.getRange(1, 6, 1, 2).setValues([['Business interest', 'Company']]).setFontWeight('bold');
+  }
+  if (sheet.getRange(1, HEADERS.length).getValue() !== 'List ID') {
+    // Tab made by an older version of this script: add the hidden List ID column
+    sheet.getRange(1, HEADERS.length).setValue('List ID').setFontWeight('bold');
+    sheet.hideColumns(HEADERS.length);
   }
   return sheet;
 }

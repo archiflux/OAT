@@ -205,7 +205,7 @@ async function showList(id) {
     <div class="who"><b>${esc(c.first)} ${esc(c.last)}</b><span>${esc(c.email)}${c.business ? ` &middot; <span class="biz-tag">${ICON.briefcase} ${esc(c.company || 'Business')}</span>` : ''}</span></div>
     ${c.consent ? '<span class="badge ok">Opted in</span>' : '<span class="badge warn">No consent</span>'}
     <span class="when">${fmtTime(c.createdAt)}</span>
-    <span class="sync-ic ${c.synced ? '' : 'pending'}" title="${c.synced ? 'Synced' : 'Waiting to sync'}">${c.synced ? ICON.cloudOk : ICON.clock}</span>
+    <span class="sync-ic ${c.synced ? '' : 'pending'}" title="${c.synced ? 'Synced' : 'Waiting to sync'}${c.device ? ' · taken on ' + esc(c.device) : ''}">${c.synced ? ICON.cloudOk : ICON.clock}</span>
     <button class="icon-btn danger" data-act="del-contact" data-id="${c.id}" aria-label="Delete">${ICON.trash}</button>
   </div>`;
 
@@ -271,6 +271,8 @@ async function showCapture(id) {
   document.documentElement.style.setProperty('--accent', list.accent);
   const contacts = await DB.byList(id);
   const emails = new Set(contacts.map((c) => c.email));
+  const onPulled = async () => { (await DB.byList(id)).forEach((c) => emails.add(c.email)); };
+  window.addEventListener('oat:pulled', onPulled);
 
   render(`<section class="capture" style="--accent:${esc(list.accent)}">
     <div class="capture-bg"></div>
@@ -427,6 +429,7 @@ async function showCapture(id) {
 
   leaveView = () => {
     clearTimeout(idleT); clearTimeout(successT);
+    window.removeEventListener('oat:pulled', onPulled);
     document.removeEventListener('visibilitychange', onVis);
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   };
@@ -692,6 +695,37 @@ async function purgeDeleted() {
   if (ids.length) await DB.delMany('contacts', ids);
 }
 
+// Download sign-ups taken on other devices
+async function pullContacts(s) {
+  let res;
+  try {
+    res = await post(s.syncUrl, { action: 'pull', key: s.syncKey || '', since: s.pullSince || 0 });
+  } catch (e) {
+    throw e.message === 'Unknown request' ? new Error(OUTDATED) : e;
+  }
+  const [lists, all] = await Promise.all([liveLists(), DB.all('contacts')]);
+  const have = new Set(all.map((c) => c.id));
+  const ids = new Set(lists.map((l) => l.id));
+  const byName = Object.fromEntries(lists.map((l) => [l.name.trim().toLowerCase(), l.id]));
+  const now = Date.now();
+  const add = [];
+  (res.contacts || []).forEach((r) => {
+    if (!r.id || have.has(r.id)) return;
+    const listId = ids.has(r.listId) ? r.listId : byName[String(r.list || '').trim().toLowerCase()];
+    if (!listId) return;
+    have.add(r.id);
+    add.push({
+      id: r.id, listId, first: String(r.first || ''), last: String(r.last || ''), email: String(r.email || '').toLowerCase(),
+      consent: r.consent === 'Yes', business: r.business === 'Yes', company: String(r.company || ''),
+      consentText: String(r.consentText || ''), device: String(r.device || ''),
+      createdAt: Number(r.capturedAt) || now, synced: true, syncedAt: now, remote: true,
+    });
+  });
+  if (add.length) await DB.putMany('contacts', add);
+  Settings.set({ pullSince: res.now });
+  return add.length;
+}
+
 async function sync({ manual = false } = {}) {
   const s = Settings.get();
   if (!s.syncUrl) { if (manual) { toast('Add a sync address in Settings first'); openSettings(); } return; }
@@ -699,7 +733,8 @@ async function sync({ manual = false } = {}) {
   if (syncing) return;
   syncing = true;
   refreshStatus();
-  let sent = 0, listChanges = 0;
+  let sent = 0, listChanges = 0, pulled = 0;
+  const say = (...a) => { if (manual || !document.body.classList.contains('kiosk')) toast(...a); };
   try {
     listChanges = await syncLists(s);
     const [all, lists] = await Promise.all([DB.all('contacts'), DB.all('lists')]);
@@ -710,7 +745,7 @@ async function sync({ manual = false } = {}) {
       await post(s.syncUrl, {
         action: 'add', key: s.syncKey || '',
         contacts: chunk.map((c) => ({
-          id: c.id, list: names[c.listId] || 'Unknown list', first: c.first, last: c.last, email: c.email,
+          id: c.id, listId: c.listId, list: names[c.listId] || 'Unknown list', first: c.first, last: c.last, email: c.email,
           consent: c.consent ? 'Yes' : 'No', business: c.business ? 'Yes' : 'No', company: c.company || '', consentText: c.consentText, capturedAt: new Date(c.createdAt).toISOString(), device: c.device,
         })),
       });
@@ -719,20 +754,23 @@ async function sync({ manual = false } = {}) {
       await DB.putMany('contacts', chunk);
       sent += chunk.length;
     }
+    pulled = await pullContacts(s);
     await purgeDeleted();
     lastError = '';
     Settings.set({ lastSync: Date.now() });
-    if (listChanges) toast(`${listChanges} list${listChanges === 1 ? '' : 's'} updated from other devices`, 'ok');
-    if (sent) toast(`Synced ${sent} sign-up${sent === 1 ? '' : 's'}`, 'ok');
-    else if (manual) toast('Everything is already synced', 'ok');
+    if (listChanges) say(`${listChanges} list${listChanges === 1 ? '' : 's'} updated from other devices`, 'ok');
+    if (sent) say(`Sent ${sent} sign-up${sent === 1 ? '' : 's'} to the sheet`, 'ok');
+    if (pulled) say(`${pulled} sign-up${pulled === 1 ? '' : 's'} received from other devices`, 'ok');
+    if (!sent && !pulled && !listChanges && manual) toast('Everything is up to date', 'ok');
   } catch (e) {
     lastError = e.message;
-    if (sent) toast(`Synced ${sent}, then stopped: ${e.message}`, 'bad', 4500);
+    if (sent) say(`Sent ${sent}, then stopped: ${e.message}`, 'bad', 4500);
     else if (manual) toast(e.message, 'bad', 4500);
   } finally {
     syncing = false;
     await refreshStatus();
-    if (sent || listChanges) {
+    if (pulled) window.dispatchEvent(new Event('oat:pulled'));
+    if (sent || listChanges || pulled) {
       if (/^#\/(list\/|$)|^$/.test(location.hash) && !$('.modal-wrap')) route();
     }
   }
@@ -784,7 +822,7 @@ async function openSettings() {
         <li>Optional: set <code>SYNC_KEY</code> at the top of the script and enter the same value above.</li>
         <li>Click <b>Deploy &rarr; New deployment</b>, choose type <b>Web app</b>, set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>.</li>
         <li>Authorise it, copy the web app URL (ends in <code>/exec</code>) and paste it above.</li>
-        <li>Use the same address and key on every device. Lists then appear on all of them.</li>
+        <li>Use the same address and key on every device. Lists and sign-ups then appear on all of them.</li>
       </ol>
       <p class="hint">Each list gets its own tab in the sheet. Sign-ups are never duplicated, even if a sync is retried.
       If you change the script later, use <b>Deploy &rarr; Manage deployments &rarr; Edit &rarr; Version: New version</b> so the same address keeps working.</p>
@@ -801,7 +839,7 @@ async function openSettings() {
 
   const save = () => {
     const url = $('#sUrl', m).value.trim();
-    const reset = url !== (Settings.get().syncUrl || '') ? { listPushAt: 0, listSince: 0 } : {};
+    const reset = url !== (Settings.get().syncUrl || '') ? { listPushAt: 0, listSince: 0, pullSince: 0 } : {};
     return Settings.set({ device: $('#sDevice', m).value.trim(), syncUrl: url, syncKey: $('#sKey', m).value.trim(), ...reset });
   };
   ['sDevice', 'sUrl', 'sKey'].forEach((i) => $('#' + i, m).addEventListener('change', () => { save(); refreshStatus(); }));
@@ -813,7 +851,7 @@ async function openSettings() {
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Testing...';
     try {
       const r = await post(s2.syncUrl, { action: 'ping', key: s2.syncKey || '' });
-      if (!r.version || r.version < 2) toast(OUTDATED, 'bad', 7000);
+      if (!r.version || r.version < 3) toast(OUTDATED, 'bad', 7000);
       else { toast('Connected to your sheet', 'ok'); lastError = ''; sync(); }
     }
     catch (err) { toast(err.message, 'bad', 5000); }

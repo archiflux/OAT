@@ -39,7 +39,7 @@ Each list gets its own tab in the sheet.
 
 ### Multiple devices
 
-Use the same sync address and key on every device. Lists (name, logo, colour and wording) are shared through a hidden `_OAT lists` tab, so a list created, edited or deleted on one device appears on the others at their next sync. Sign-ups from all devices go into the same tab for each list.
+Use the same sync address and key on every device. Lists (name, logo, colour and wording) are shared through a hidden `_OAT lists` tab, so a list created, edited or deleted on one device appears on the others at their next sync. Sign-ups from all devices go into the same tab for each list, and every device downloads the sign-ups taken on the others, so all devices show the full list. Duplicate detection also works across devices.
 
 ### Updating the script
 
