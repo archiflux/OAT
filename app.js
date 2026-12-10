@@ -23,6 +23,7 @@ const ICON = {
   check: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
   cloudOk: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.78A6 6 0 1 0 6 17.7"/><path d="m9 15 2.5 2.5L16 13"/></svg>',
   clock: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  briefcase: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg>',
   x: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   info: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 8h.01M12 12v5"/></svg>',
 };
@@ -68,6 +69,10 @@ const Settings = {
 };
 
 const liveLists = async () => (await DB.all('lists')).filter((l) => !l.deleted);
+
+const DEFAULT_BUSINESS = "I'm interested on behalf of a business or organisation";
+const businessFor = (list) => (list.businessText || '').trim() || DEFAULT_BUSINESS;
+const showsBusiness = (list) => list.showBusiness !== false;
 
 const consentFor = (list) => (list.consentText || '').trim() ||
   `Yes, I'd like ${list.name || 'you'} to email me news and offers. I can unsubscribe at any time.`;
@@ -193,10 +198,11 @@ async function showList(id) {
   const contacts = (await DB.byList(id)).sort((a, b) => b.createdAt - a.createdAt);
   const optIn = contacts.filter((c) => c.consent).length;
   const pending = contacts.filter((c) => !c.synced).length;
+  const biz = contacts.filter((c) => c.business).length;
 
-  const row = (c, i) => `<div class="row" style="--i:${i}" data-id="${c.id}" data-q="${esc((c.first + ' ' + c.last + ' ' + c.email).toLowerCase())}">
+  const row = (c, i) => `<div class="row" style="--i:${i}" data-id="${c.id}" data-q="${esc((c.first + ' ' + c.last + ' ' + c.email + ' ' + (c.company || '')).toLowerCase())}">
     <div class="avatar">${esc(initials(c.first + ' ' + c.last))}</div>
-    <div class="who"><b>${esc(c.first)} ${esc(c.last)}</b><span>${esc(c.email)}</span></div>
+    <div class="who"><b>${esc(c.first)} ${esc(c.last)}</b><span>${esc(c.email)}${c.business ? ` &middot; <span class="biz-tag">${ICON.briefcase} ${esc(c.company || 'Business')}</span>` : ''}</span></div>
     ${c.consent ? '<span class="badge ok">Opted in</span>' : '<span class="badge warn">No consent</span>'}
     <span class="when">${fmtTime(c.createdAt)}</span>
     <span class="sync-ic ${c.synced ? '' : 'pending'}" title="${c.synced ? 'Synced' : 'Waiting to sync'}">${c.synced ? ICON.cloudOk : ICON.clock}</span>
@@ -217,9 +223,10 @@ async function showList(id) {
     <div class="stats">
       <div class="card stat"><div class="n">${contacts.length}</div><div class="l">Sign-ups</div></div>
       <div class="card stat"><div class="n">${optIn}</div><div class="l">Agreed to mailing list</div></div>
+      <div class="card stat"><div class="n">${biz}</div><div class="l">Business interest</div></div>
       <div class="card stat"><div class="n">${pending}</div><div class="l">Waiting to sync</div></div>
     </div>
-    ${contacts.length ? `<div class="toolbar"><input class="search" id="search" type="search" placeholder="Search names or emails"></div>` : ''}
+    ${contacts.length ? `<div class="toolbar"><input class="search" id="search" type="search" placeholder="Search names, emails or companies"></div>` : ''}
     <div class="card rows" id="rows">${contacts.length ? contacts.map(row).join('') : '<div class="no-rows">No sign-ups yet. Tap Start collecting to begin.</div>'}</div>
   </section>`);
 
@@ -283,6 +290,8 @@ async function showCapture(id) {
       </div>
       <div class="field"><input id="fEmail" name="gx-email" type="email" inputmode="email" placeholder=" " autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><label for="fEmail">Email address</label><span class="valid-ic">${ICON.check}</span><span class="err"></span></div>
       <div class="suggest" id="suggest" hidden></div>
+      ${showsBusiness(list) ? `<label class="consent biz"><input type="checkbox" id="fBiz"><span class="box"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="ctext">${esc(businessFor(list))}</span></label>
+      <div class="reveal" id="bizReveal"><div><div class="field"><input id="fCompany" name="gx-company" placeholder=" " autocapitalize="words" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" tabindex="-1"><label for="fCompany">Company or organisation (optional)</label></div></div></div>` : ''}
       <label class="consent"><input type="checkbox" id="fConsent"><span class="box"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="ctext">${esc(consentFor(list))}</span></label>
       <button class="submit" type="submit"><span>Sign me up</span>${ICON.arrow}</button>
       <p class="privacy-note">Your details are stored securely and only used as described above.</p>
@@ -297,7 +306,12 @@ async function showCapture(id) {
   </section>`);
 
   const form = $('#capForm');
-  const f = { first: $('#fFirst'), last: $('#fLast'), email: $('#fEmail'), consent: $('#fConsent') };
+  const f = { first: $('#fFirst'), last: $('#fLast'), email: $('#fEmail'), consent: $('#fConsent'), biz: $('#fBiz'), company: $('#fCompany') };
+  if (f.biz) f.biz.addEventListener('change', () => {
+    $('#bizReveal').classList.toggle('open', f.biz.checked);
+    f.company.tabIndex = f.biz.checked ? 0 : -1;
+    if (f.biz.checked) setTimeout(() => f.company.focus(), 250);
+  });
   const suggestEl = $('#suggest');
   const order = [f.first, f.last, f.email];
 
@@ -338,6 +352,7 @@ async function showCapture(id) {
     order.forEach((i) => setErr(i, ''));
     f.email.closest('.field').classList.remove('valid');
     suggestEl.hidden = true;
+    if (f.biz) { $('#bizReveal').classList.remove('open'); f.company.tabIndex = -1; }
     if (focus) f.first.focus();
   };
 
@@ -381,6 +396,7 @@ async function showCapture(id) {
     const rec = {
       id: uid(), listId: id, first, last, email,
       consent: f.consent.checked, consentText: consentFor(list),
+      business: !!(f.biz && f.biz.checked), company: f.biz && f.biz.checked ? f.company.value.trim().replace(/\s+/g, ' ') : '',
       device: Settings.get().device || '', createdAt: Date.now(), synced: false,
     };
     try {
@@ -507,7 +523,9 @@ async function editList(id) {
       </div>
       <div class="field"><input id="lName" placeholder=" " value="${esc(l.name)}" autocomplete="off"><label for="lName">Company or list name</label><span class="err"></span></div>
       <div class="field"><input id="lHead" placeholder=" " value="${esc(l.headline)}" autocomplete="off"><label for="lHead">Headline (default: Join our mailing list)</label></div>
-      <div class="field"><textarea id="lConsent" placeholder=" ">${esc(l.consentText)}</textarea><label for="lConsent">Tick box wording (optional)</label></div>
+      <div class="field"><textarea id="lConsent" placeholder=" ">${esc(l.consentText)}</textarea><label for="lConsent">Mailing list tick box wording (optional)</label></div>
+      <label class="consent biz"><input type="checkbox" id="lShowBiz" ${showsBusiness(l) ? 'checked' : ''}><span class="box"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="ctext">Show a business interest tick box</span></label>
+      <div class="field" id="lBizWrap" ${showsBusiness(l) ? '' : 'hidden'}><input id="lBiz" placeholder=" " value="${esc(l.businessText || '')}" autocomplete="off"><label for="lBiz">Business tick box wording (default: ${esc(DEFAULT_BUSINESS)})</label></div>
       <div class="section-label">Colour</div>
       <div class="swatches" id="swatches"></div>
       <div class="foot">
@@ -557,6 +575,7 @@ async function editList(id) {
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('drag'); takeFile(e.dataTransfer.files[0]); });
 
   $('#cancel', m).onclick = () => m.close();
+  $('#lShowBiz', m).onchange = (e) => { $('#lBizWrap', m).hidden = !e.target.checked; };
 
   const del = $('#delList', m);
   if (del) del.onclick = async () => {
@@ -581,6 +600,8 @@ async function editList(id) {
     l.name = $('#lName', m).value.trim();
     l.headline = $('#lHead', m).value.trim();
     l.consentText = $('#lConsent', m).value.trim();
+    l.showBusiness = $('#lShowBiz', m).checked;
+    l.businessText = $('#lBiz', m).value.trim();
     if (!l.name) { setErr('Give the list a name'); $('#lName', m).focus(); return; }
     l.updatedAt = Date.now();
     await DB.put('lists', l);
@@ -601,8 +622,8 @@ async function exportCsv(listId) {
     if (/^[=+\-@]/.test(s)) s = "'" + s; // stop spreadsheet formula injection
     return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
-  const head = ['First name', 'Surname', 'Email', 'Agreed to mailing list', 'Consent wording', 'Captured at', 'Device', 'Synced'];
-  const lines = [head, ...cs.map((c) => [c.first, c.last, c.email, c.consent ? 'Yes' : 'No', c.consentText,
+  const head = ['First name', 'Surname', 'Email', 'Agreed to mailing list', 'Business interest', 'Company', 'Consent wording', 'Captured at', 'Device', 'Synced'];
+  const lines = [head, ...cs.map((c) => [c.first, c.last, c.email, c.consent ? 'Yes' : 'No', c.business ? 'Yes' : 'No', c.company, c.consentText,
     new Date(c.createdAt).toISOString(), c.device, c.synced ? 'Yes' : 'No'])].map((r) => r.map(cell).join(','));
   const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const name = `${list.name.replace(/[^\w\- ]+/g, '').trim() || 'list'} sign-ups ${new Date().toISOString().slice(0, 10)}.csv`;
@@ -690,7 +711,7 @@ async function sync({ manual = false } = {}) {
         action: 'add', key: s.syncKey || '',
         contacts: chunk.map((c) => ({
           id: c.id, list: names[c.listId] || 'Unknown list', first: c.first, last: c.last, email: c.email,
-          consent: c.consent ? 'Yes' : 'No', consentText: c.consentText, capturedAt: new Date(c.createdAt).toISOString(), device: c.device,
+          consent: c.consent ? 'Yes' : 'No', business: c.business ? 'Yes' : 'No', company: c.company || '', consentText: c.consentText, capturedAt: new Date(c.createdAt).toISOString(), device: c.device,
         })),
       });
       const now = Date.now();

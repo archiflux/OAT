@@ -19,7 +19,7 @@ const VERSION = 2;
 const LIST_SHEET = '_OAT lists';
 const CHUNK = 45000; // Sheets allows 50,000 characters per cell, so logos are split across cells
 
-const HEADERS = ['ID', 'First name', 'Surname', 'Email', 'Agreed to mailing list', 'Consent wording', 'Captured at', 'Device', 'Synced at'];
+const HEADERS = ['ID', 'First name', 'Surname', 'Email', 'Agreed to mailing list', 'Business interest', 'Company', 'Consent wording', 'Captured at', 'Device', 'Synced at'];
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -44,7 +44,7 @@ function doPost(e) {
       const rows = byList[name]
         .filter(function (c) { return !existing.has(c.id); })
         .map(function (c) {
-          return [c.id, safe(c.first), safe(c.last), safe(c.email), c.consent, safe(c.consentText), new Date(c.capturedAt), safe(c.device || ''), now];
+          return [c.id, safe(c.first), safe(c.last), safe(c.email), c.consent, c.business || 'No', safe(c.company || ''), safe(c.consentText), new Date(c.capturedAt), safe(c.device || ''), now];
         });
       if (rows.length) sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, HEADERS.length).setValues(rows);
       added += rows.length;
@@ -78,7 +78,8 @@ function syncLists(data) {
     const updated = Number(l.updatedAt || l.createdAt || 0);
     let i = index[l.id];
     if (i !== undefined && Number(rows[i][1]) >= updated) return;
-    const meta = { name: l.name, accent: l.accent, headline: l.headline, consentText: l.consentText, createdAt: l.createdAt };
+    const meta = {};
+    Object.keys(l).forEach(function (k) { if (['id', 'logo', 'updatedAt', 'deleted'].indexOf(k) < 0) meta[k] = l[k]; });
     const logo = l.deleted ? '' : String(l.logo || '');
     const row = [l.id, updated, now, l.deleted ? 'Yes' : '', JSON.stringify(meta)];
     for (let p = 0; p < logo.length; p += CHUNK) row.push('~' + logo.slice(p, p + CHUNK));
@@ -115,6 +116,10 @@ function getSheet(ss, listName) {
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, HEADERS.length).setFontWeight('bold');
     sheet.hideColumns(1);
+  } else if (sheet.getRange(1, 6).getValue() !== 'Business interest') {
+    // Tab made by an older version of this script: add the business columns
+    sheet.insertColumnsAfter(5, 2);
+    sheet.getRange(1, 6, 1, 2).setValues([['Business interest', 'Company']]).setFontWeight('bold');
   }
   return sheet;
 }
