@@ -67,6 +67,8 @@ const Settings = {
   set(patch) { const s = { ...this.get(), ...patch }; localStorage.setItem('gather.settings', JSON.stringify(s)); return s; },
 };
 
+const liveLists = async () => (await DB.all('lists')).filter((l) => !l.deleted);
+
 const consentFor = (list) => (list.consentText || '').trim() ||
   `Yes, I'd like ${list.name || 'you'} to email me news and offers. I can unsubscribe at any time.`;
 
@@ -136,7 +138,7 @@ window.addEventListener('hashchange', route);
 async function showHome() {
   document.body.classList.remove('kiosk');
   document.documentElement.style.setProperty('--accent', DEFAULT_ACCENT);
-  const [lists, contacts] = await Promise.all([DB.all('lists'), DB.all('contacts')]);
+  const [lists, contacts] = await Promise.all([liveLists(), DB.all('contacts')]);
   lists.sort((a, b) => b.createdAt - a.createdAt);
   const counts = {};
   contacts.forEach((c) => {
@@ -186,7 +188,7 @@ async function showHome() {
 async function showList(id) {
   document.body.classList.remove('kiosk');
   const list = await DB.get('lists', id);
-  if (!list) return go('/');
+  if (!list || list.deleted) return go('/');
   document.documentElement.style.setProperty('--accent', list.accent);
   const contacts = (await DB.byList(id)).sort((a, b) => b.createdAt - a.createdAt);
   const optIn = contacts.filter((c) => c.consent).length;
@@ -257,10 +259,10 @@ async function keepAwake() {
 
 async function showCapture(id) {
   const list = await DB.get('lists', id);
-  if (!list) return go('/');
+  if (!list || list.deleted) return go('/');
   document.body.classList.add('kiosk');
   document.documentElement.style.setProperty('--accent', list.accent);
-  let contacts = await DB.byList(id);
+  const contacts = await DB.byList(id);
   const emails = new Set(contacts.map((c) => c.email));
 
   render(`<section class="capture" style="--accent:${esc(list.accent)}">
@@ -270,7 +272,6 @@ async function showCapture(id) {
         <svg viewBox="0 0 28 28"><circle class="ring-bg" cx="14" cy="14" r="11" fill="none" stroke-width="3"/><circle class="ring" cx="14" cy="14" r="11" fill="none" stroke-width="3" stroke-linecap="round"/></svg>
         <span>Hold to exit</span>
       </button>
-      <div class="session-count"><span class="sdot" id="capDot"></span><b id="capCount">${contacts.length}</b> signed up</div>
     </div>
     <form class="capture-card" id="capForm" novalidate autocomplete="off">
       <div class="capture-brand">${list.logo ? `<img src="${list.logo}" alt="${esc(list.name)}">` : `<div class="mono">${esc(initials(list.name))}</div>`}</div>
@@ -299,16 +300,6 @@ async function showCapture(id) {
   const f = { first: $('#fFirst'), last: $('#fLast'), email: $('#fEmail'), consent: $('#fConsent') };
   const suggestEl = $('#suggest');
   const order = [f.first, f.last, f.email];
-
-  const setDot = () => {
-    const pending = contacts.some((c) => !c.synced);
-    $('#capDot').className = 'sdot ' + (!navigator.onLine ? '' : pending ? 'pending' : 'ok');
-  };
-  setDot();
-  const onSync = async () => { contacts = await DB.byList(id); setDot(); };
-  window.addEventListener('gather:synced', onSync);
-  window.addEventListener('online', setDot);
-  window.addEventListener('offline', setDot);
 
   // Move between fields with Enter / Next
   order.forEach((inp, i) => inp.addEventListener('keydown', (e) => {
@@ -398,11 +389,7 @@ async function showCapture(id) {
       toast('Could not save. Storage may be full.', 'bad', 5000);
       return;
     }
-    contacts.push(rec); emails.add(email);
-    const cnt = $('#capCount');
-    cnt.textContent = contacts.length;
-    cnt.classList.remove('bump'); void cnt.offsetWidth; cnt.classList.add('bump');
-    setDot();
+    emails.add(email);
     showSuccess(first, false);
     refreshStatus();
     if (navigator.onLine) setTimeout(() => sync(), 2600);
@@ -424,9 +411,6 @@ async function showCapture(id) {
 
   leaveView = () => {
     clearTimeout(idleT); clearTimeout(successT);
-    window.removeEventListener('gather:synced', onSync);
-    window.removeEventListener('online', setDot);
-    window.removeEventListener('offline', setDot);
     document.removeEventListener('visibilitychange', onVis);
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   };
@@ -465,7 +449,7 @@ function readLogo(file) {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      const s = Math.min(1, 640 / Math.max(img.width, img.height));
+      const s = Math.min(1, 400 / Math.max(img.width, img.height));
       const c = document.createElement('canvas');
       c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
@@ -585,7 +569,8 @@ async function editList(id) {
     { ok: 'Delete list', danger: true });
     if (!ok) return;
     await DB.delMany('contacts', cs.map((c) => c.id));
-    await DB.del('lists', l.id);
+    await DB.put('lists', { id: l.id, name: l.name, deleted: true, createdAt: l.createdAt, updatedAt: Date.now() });
+    sync();
     toast('List deleted');
     refreshStatus();
     if (location.hash === '#/' || location.hash === '') route(); else go('/');
@@ -597,7 +582,9 @@ async function editList(id) {
     l.headline = $('#lHead', m).value.trim();
     l.consentText = $('#lConsent', m).value.trim();
     if (!l.name) { setErr('Give the list a name'); $('#lName', m).focus(); return; }
+    l.updatedAt = Date.now();
     await DB.put('lists', l);
+    sync();
     m.close();
     toast(existing ? 'List updated' : 'List created', 'ok');
     route();
@@ -653,6 +640,37 @@ async function post(url, payload) {
   } finally { clearTimeout(t); }
 }
 
+const OUTDATED = 'Your Google script is out of date. Paste in the latest version and redeploy it (see Settings).';
+
+// Send lists changed on this device and fetch lists changed elsewhere. Newest edit wins.
+async function syncLists(s) {
+  const lists = await DB.all('lists');
+  const started = Date.now();
+  const changed = lists.filter((l) => (l.updatedAt || l.createdAt || 0) > (s.listPushAt || 0));
+  let res;
+  try {
+    res = await post(s.syncUrl, { action: 'lists', key: s.syncKey || '', since: s.listSince || 0, lists: changed });
+  } catch (e) {
+    throw e.message === 'Unknown request' ? new Error(OUTDATED) : e;
+  }
+  const local = Object.fromEntries(lists.map((l) => [l.id, l]));
+  const incoming = (res.lists || []).filter((r) => {
+    const mine = local[r.id];
+    return !mine || (r.updatedAt || 0) > (mine.updatedAt || mine.createdAt || 0);
+  });
+  if (incoming.length) await DB.putMany('lists', incoming);
+  Settings.set({ listPushAt: started, listSince: res.now });
+  return incoming.length;
+}
+
+// Remove synced sign-ups belonging to lists deleted on any device
+async function purgeDeleted() {
+  const [lists, all] = await Promise.all([DB.all('lists'), DB.all('contacts')]);
+  const gone = new Set(lists.filter((l) => l.deleted).map((l) => l.id));
+  const ids = all.filter((c) => c.synced && gone.has(c.listId)).map((c) => c.id);
+  if (ids.length) await DB.delMany('contacts', ids);
+}
+
 async function sync({ manual = false } = {}) {
   const s = Settings.get();
   if (!s.syncUrl) { if (manual) { toast('Add a sync address in Settings first'); openSettings(); } return; }
@@ -660,8 +678,9 @@ async function sync({ manual = false } = {}) {
   if (syncing) return;
   syncing = true;
   refreshStatus();
-  let sent = 0;
+  let sent = 0, listChanges = 0;
   try {
+    listChanges = await syncLists(s);
     const [all, lists] = await Promise.all([DB.all('contacts'), DB.all('lists')]);
     const names = Object.fromEntries(lists.map((l) => [l.id, l.name]));
     const pending = all.filter((c) => !c.synced).sort((a, b) => a.createdAt - b.createdAt);
@@ -679,8 +698,10 @@ async function sync({ manual = false } = {}) {
       await DB.putMany('contacts', chunk);
       sent += chunk.length;
     }
+    await purgeDeleted();
     lastError = '';
     Settings.set({ lastSync: Date.now() });
+    if (listChanges) toast(`${listChanges} list${listChanges === 1 ? '' : 's'} updated from other devices`, 'ok');
     if (sent) toast(`Synced ${sent} sign-up${sent === 1 ? '' : 's'}`, 'ok');
     else if (manual) toast('Everything is already synced', 'ok');
   } catch (e) {
@@ -690,8 +711,7 @@ async function sync({ manual = false } = {}) {
   } finally {
     syncing = false;
     await refreshStatus();
-    if (sent) {
-      window.dispatchEvent(new Event('gather:synced'));
+    if (sent || listChanges) {
       if (/^#\/(list\/|$)|^$/.test(location.hash) && !$('.modal-wrap')) route();
     }
   }
@@ -743,8 +763,10 @@ async function openSettings() {
         <li>Optional: set <code>SYNC_KEY</code> at the top of the script and enter the same value above.</li>
         <li>Click <b>Deploy &rarr; New deployment</b>, choose type <b>Web app</b>, set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>.</li>
         <li>Authorise it, copy the web app URL (ends in <code>/exec</code>) and paste it above.</li>
+        <li>Use the same address and key on every device. Lists then appear on all of them.</li>
       </ol>
-      <p class="hint">Each list gets its own tab in the sheet. Sign-ups are never duplicated, even if a sync is retried.</p>
+      <p class="hint">Each list gets its own tab in the sheet. Sign-ups are never duplicated, even if a sync is retried.
+      If you change the script later, use <b>Deploy &rarr; Manage deployments &rarr; Edit &rarr; Version: New version</b> so the same address keeps working.</p>
     </details>
     <div class="setting-group">
       <div class="kv"><span>Sign-ups on this device</span><b>${all.length}</b></div>
@@ -756,7 +778,11 @@ async function openSettings() {
     </div>
     <div class="foot"><button class="btn primary" id="sDone">Done</button></div>`);
 
-  const save = () => Settings.set({ device: $('#sDevice', m).value.trim(), syncUrl: $('#sUrl', m).value.trim(), syncKey: $('#sKey', m).value.trim() });
+  const save = () => {
+    const url = $('#sUrl', m).value.trim();
+    const reset = url !== (Settings.get().syncUrl || '') ? { listPushAt: 0, listSince: 0 } : {};
+    return Settings.set({ device: $('#sDevice', m).value.trim(), syncUrl: url, syncKey: $('#sKey', m).value.trim(), ...reset });
+  };
   ['sDevice', 'sUrl', 'sKey'].forEach((i) => $('#' + i, m).addEventListener('change', () => { save(); refreshStatus(); }));
   $('#sDone', m).onclick = () => { save(); refreshStatus(); m.close(); };
   $('#sSync', m).onclick = () => { save(); m.close(); sync({ manual: true }); };
@@ -764,7 +790,11 @@ async function openSettings() {
     const s2 = save();
     if (!s2.syncUrl) return toast('Paste the sync address first');
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Testing...';
-    try { await post(s2.syncUrl, { action: 'ping', key: s2.syncKey || '' }); toast('Connected to your sheet', 'ok'); lastError = ''; }
+    try {
+      const r = await post(s2.syncUrl, { action: 'ping', key: s2.syncKey || '' });
+      if (!r.version || r.version < 2) toast(OUTDATED, 'bad', 7000);
+      else { toast('Connected to your sheet', 'ok'); lastError = ''; sync(); }
+    }
     catch (err) { toast(err.message, 'bad', 5000); }
     finally { b.disabled = false; b.textContent = 'Test connection'; }
   };

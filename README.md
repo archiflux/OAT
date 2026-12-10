@@ -37,6 +37,14 @@ To try it locally: `npx serve .` and open http://localhost:3000.
 
 Each list gets its own tab in the sheet.
 
+### Multiple devices
+
+Use the same sync address and key on every device. Lists (name, logo, colour and wording) are shared through a hidden `_OAT lists` tab, so a list created, edited or deleted on one device appears on the others at their next sync. Sign-ups from all devices go into the same tab for each list.
+
+### Updating the script
+
+If you paste in a newer version of `Code.gs`, use Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy. This keeps the same web app address. Creating a new deployment instead gives a new address, which would need entering on every device.
+
 ## Updating the app
 
 Change `VERSION` in `sw.js` whenever you edit the files, so devices pick up the new version.

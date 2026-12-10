@@ -8,8 +8,16 @@
  * 5. Copy the web app URL (ends in /exec) into OAT's Settings.
  *
  * Each list gets its own tab. Rows are de-duplicated by ID, so retried syncs never double up.
+ * List settings and logos are shared between devices through a hidden "_OAT lists" tab.
+ *
+ * After changing this script, use Deploy > Manage deployments > Edit > Version: New version,
+ * so the existing web app address keeps working.
  */
 const SYNC_KEY = ''; // e.g. 'my-secret-key'. Leave blank to accept any request.
+
+const VERSION = 2;
+const LIST_SHEET = '_OAT lists';
+const CHUNK = 45000; // Sheets allows 50,000 characters per cell, so logos are split across cells
 
 const HEADERS = ['ID', 'First name', 'Surname', 'Email', 'Agreed to mailing list', 'Consent wording', 'Captured at', 'Device', 'Synced at'];
 
@@ -19,7 +27,8 @@ function doPost(e) {
   try {
     const data = JSON.parse(e.postData.contents);
     if (SYNC_KEY && data.key !== SYNC_KEY) return json({ ok: false, error: 'Sync key does not match' });
-    if (data.action === 'ping') return json({ ok: true, message: 'Connected' });
+    if (data.action === 'ping') return json({ ok: true, message: 'Connected', version: VERSION });
+    if (data.action === 'lists') return syncLists(data);
     if (data.action !== 'add' || !Array.isArray(data.contacts)) return json({ ok: false, error: 'Unknown request' });
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -46,6 +55,51 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// Store lists sent by a device (newest edit wins) and return every list changed since that device last asked
+function syncLists(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(LIST_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(LIST_SHEET);
+    sheet.appendRow(['ID', 'Updated', 'Server stamp', 'Deleted', 'Settings', 'Logo']);
+    sheet.setFrozenRows(1);
+    try { sheet.hideSheet(); } catch (err) { /* ignore */ }
+  }
+  const now = Date.now();
+  const last = sheet.getLastRow();
+  const width = Math.max(sheet.getLastColumn(), 6);
+  const rows = last > 1 ? sheet.getRange(2, 1, last - 1, width).getValues() : [];
+  const index = {};
+  rows.forEach(function (r, i) { index[r[0]] = i; });
+
+  (data.lists || []).forEach(function (l) {
+    const updated = Number(l.updatedAt || l.createdAt || 0);
+    let i = index[l.id];
+    if (i !== undefined && Number(rows[i][1]) >= updated) return;
+    const meta = { name: l.name, accent: l.accent, headline: l.headline, consentText: l.consentText, createdAt: l.createdAt };
+    const logo = l.deleted ? '' : String(l.logo || '');
+    const row = [l.id, updated, now, l.deleted ? 'Yes' : '', JSON.stringify(meta)];
+    for (let p = 0; p < logo.length; p += CHUNK) row.push('~' + logo.slice(p, p + CHUNK));
+    if (i === undefined) { i = rows.length; index[l.id] = i; }
+    rows[i] = row;
+    const lastCol = sheet.getLastColumn();
+    if (lastCol > row.length) sheet.getRange(i + 2, row.length + 1, 1, lastCol - row.length).clearContent();
+    sheet.getRange(i + 2, 1, 1, row.length).setValues([row]);
+  });
+
+  const since = Number(data.since || 0);
+  const out = rows.filter(function (r) { return Number(r[2]) > since; }).map(function (r) {
+    const l = JSON.parse(r[4] || '{}');
+    const logo = r.slice(5).filter(String).map(function (c) { return String(c).slice(1); }).join('');
+    l.id = r[0];
+    l.updatedAt = Number(r[1]);
+    l.deleted = r[3] === 'Yes';
+    l.logo = logo || null;
+    return l;
+  });
+  return json({ ok: true, now: now, lists: out });
 }
 
 function doGet() {

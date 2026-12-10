@@ -215,18 +215,6 @@ body.kiosk .topbar { transform: translateY(-110%); opacity: 0; pointer-events: n
 }
 @keyframes drift { to { transform: translate(-120px, -80px) scale(1.15); } }
 .capture-top { width: 100%; max-width: 620px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
-.session-count {
-  display: inline-flex; align-items: center; gap: 8px;
-  background: rgba(255,255,255,.75); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-  border-radius: 999px; padding: 7px 14px; font-size: 14px; font-weight: 600; color: var(--ink-2);
-  box-shadow: var(--shadow-sm);
-}
-.session-count b { color: var(--accent); font-size: 16px; display: inline-block; }
-.session-count b.bump { animation: bump .5s var(--spring); }
-.session-count .sdot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; }
-.session-count .sdot.ok { background: var(--ok); }
-.session-count .sdot.pending { background: var(--warn); }
-@keyframes bump { 40% { transform: scale(1.5); } }
 
 .hold-exit {
   position: relative; display: inline-flex; align-items: center; gap: 8px; border: 0; cursor: pointer;
