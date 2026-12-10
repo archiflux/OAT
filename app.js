@@ -1,4 +1,4 @@
-/* Gather - offline-first event sign-up collector */
+/* OAT (Offline Address Tracker) - offline-first event sign-up collector */
 'use strict';
 
 /* ---------- Helpers ---------- */
@@ -739,7 +739,7 @@ async function openSettings() {
       <summary>How to set up Google Sheets sync</summary>
       <ol>
         <li>Create a new Google Sheet, then choose <b>Extensions &rarr; Apps Script</b>.</li>
-        <li>Delete the sample code and paste in the Gather script. <button class="btn small" id="copyScript" type="button">Copy script</button></li>
+        <li>Delete the sample code and paste in the OAT script. <button class="btn small" id="copyScript" type="button">Copy script</button></li>
         <li>Optional: set <code>SYNC_KEY</code> at the top of the script and enter the same value above.</li>
         <li>Click <b>Deploy &rarr; New deployment</b>, choose type <b>Web app</b>, set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>.</li>
         <li>Authorise it, copy the web app URL (ends in <code>/exec</code>) and paste it above.</li>
@@ -752,7 +752,7 @@ async function openSettings() {
       <div class="kv"><span>Last synced</span><b>${s.lastSync ? fmtTime(s.lastSync) : 'Never'}</b></div>
       <div class="kv"><span>Works offline</span><b style="color:${offlineReady ? 'var(--ok)' : 'var(--warn)'}">${offlineReady ? 'Yes' : 'Reload once to finish'}</b></div>
       <div class="kv"><span>Protected storage</span><b>${persisted ? 'Yes' : 'Not granted'}</b></div>
-      <p class="hint">For best results, add Gather to your home screen before the event and open it once while you have signal.</p>
+      <p class="hint">For best results, add OAT to your home screen before the event and open it once while you have signal.</p>
     </div>
     <div class="foot"><button class="btn primary" id="sDone">Done</button></div>`);
 

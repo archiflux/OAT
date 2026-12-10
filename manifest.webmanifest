@@ -1,6 +1,6 @@
 {
-  "name": "Gather - event sign-ups",
-  "short_name": "Gather",
+  "name": "OAT - Offline Address Tracker",
+  "short_name": "OAT",
   "description": "Collect mailing list sign-ups at events, even with no signal.",
   "start_url": "./",
   "scope": "./",

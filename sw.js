@@ -1,5 +1,5 @@
-/* Gather service worker: caches the whole app so it opens with no signal */
-const VERSION = 'gather-v1';
+/* OAT service worker: caches the whole app so it opens with no signal */
+const VERSION = 'oat-v2';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',

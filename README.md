@@ -1,6 +1,6 @@
-# Gather
+# OAT - Offline Address Tracker
 
-An offline-first web app for collecting mailing list sign-ups in person at events. It works with no signal once loaded, and syncs to a Google Sheet when the device is back online.
+OAT is an offline-first web app for collecting mailing list sign-ups in person at events. It works with no signal once loaded, and syncs to a Google Sheet when the device is back online.
 
 ## Features
 

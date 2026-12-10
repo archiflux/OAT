@@ -1,11 +1,11 @@
 /**
- * Gather - Google Sheets sync endpoint
+ * OAT - Google Sheets sync endpoint
  *
  * 1. Create a Google Sheet, then Extensions > Apps Script.
  * 2. Paste this file in place of the sample code.
- * 3. Optional: set SYNC_KEY below and enter the same key in Gather's Settings.
+ * 3. Optional: set SYNC_KEY below and enter the same key in OAT's Settings.
  * 4. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
- * 5. Copy the web app URL (ends in /exec) into Gather's Settings.
+ * 5. Copy the web app URL (ends in /exec) into OAT's Settings.
  *
  * Each list gets its own tab. Rows are de-duplicated by ID, so retried syncs never double up.
  */
@@ -49,7 +49,7 @@ function doPost(e) {
 }
 
 function doGet() {
-  return json({ ok: true, message: 'Gather sync endpoint is running' });
+  return json({ ok: true, message: 'OAT sync endpoint is running' });
 }
 
 function getSheet(ss, listName) {
